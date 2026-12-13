@@ -1,11 +1,13 @@
-# PEARL REEF — Escape the Coral Maze
+# PEARL REEF — Outswim the Tide
 
 [![make.fun](https://make.fun/badge/best-maze-game-20261212-1200.svg)](https://make.fun/c/best-maze-game-20261212-1200)
 [![reward](https://make.fun/badge/ayangg88/best-maze-game-20261213-v5.svg)](https://make.fun/c/best-maze-game-20261212-1200)
 
-A bright underwater maze game: you are a big orange fish lost in a dense coral
-reef. Find the **golden shell key**, open the **clam gate**, and swim out
-through the green **EXIT** banner to the treasure — across six hand-made reefs.
+A clean, high-contrast underwater maze game: you are a big orange fish in a
+coral reef of deep-indigo walls on pale sand — and **the tide is coming in**.
+Find the **golden shell key**, open the **clam gate**, and swim out through
+the green **EXIT** banner to the treasure, across six hand-made reefs, before
+the rising water floods the maze row by row from the bottom.
 
 ## How to play
 
@@ -27,6 +29,12 @@ through the green **EXIT** banner to the treasure — across six hand-made reefs
 
 ## Reef mechanics
 
+- **The tide** 🌊 — while you swim, deep-blue water floods one more row of
+  the reef from the bottom every 8 seconds, foam edge and all, tracked by the
+  **TIDE gauge** in the panel (rows flooded, dry rows left, %). Caught in a
+  flooded row when it rises, you are washed to the nearest dry tile for **+3s**
+  — forgiving, never fatal, but the low corridors (and the EXIT row) do not
+  stay safe for long.
 - **Shell key & clam gate** — every exit is sealed behind a barred clam; only
   the golden shell key opens it.
 - **Pearls** — glowing collectibles tucked into dead ends, counted in the HUD.
@@ -34,9 +42,10 @@ through the green **EXIT** banner to the treasure — across six hand-made reefs
   and washes you back to the start.
 - **Currents** — turquoise ≫ tiles shove you along, tile after tile.
 - **Whirlpools** — paired spirals spin you across the reef.
-- A golden pearl trail streams behind the fish, with bubbles, light rays,
-  caustic sand, seaweed, starfish and shells throughout. WebAudio blips mark
-  pearls, the key, the gate, stings and the escape fanfare.
+- A simple golden-dot trail streams behind the fish. The board is deliberately
+  uncluttered — flat pale sand, solid indigo walls with a single coral accent
+  on some — so every corridor reads instantly. WebAudio blips mark pearls,
+  the key, the gate, stings, the rising tide and the escape fanfare.
 
 ## Levels
 

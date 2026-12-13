@@ -1,6 +1,6 @@
-// PEARL REEF — escape the coral maze. A big orange fish, a shell key, a clam
-// gate, pearls, jellyfish, currents and whirlpools across six hand-made reefs.
-// Keyboard (WASD / arrows) and mouse (click a tile to swim there). No network.
+// PEARL REEF — outswim the tide. A big orange fish, a shell key, a clam gate,
+// pearls, jellyfish, currents, whirlpools — and a rising tide that floods the
+// reef row by row from the bottom. Six hand-made reefs, keyboard + mouse.
 "use strict";
 const cv = document.getElementById("game"), ctx = cv.getContext("2d");
 const W = 1280, H = 720;
@@ -17,6 +17,8 @@ let jellies = [], hasKey = false, gateOpen = false, won = false, allDone = false
 let moves = 0, pearls = 0, pearlsTotal = 0, elapsed = 0, timerOn = false, lastTick = 0;
 let message = "", msgUntil = 0, swimQueue = [], swimAt = 0, jellyAt = 0, portalLock = false;
 let soundOn = true, audio = null, animT = 0, buttons = [], stars = 0;
+let tideRows = 0, tideClock = 0;   // flooded rows from the bottom; rises over time
+const TIDE_EVERY = 8;              // seconds of swimming per flooded row
 const key2 = (x,y) => x + "," + y;
 const cell = (x,y) => (grid[y] && grid[y][x]) || "#";
 const hash = (x,y,n) => { let h = (x*374761393 + y*668265263 + n*974711) >>> 0;
@@ -45,6 +47,7 @@ function loadLevel(idx) {
   pearlsLeft = new Set(); jellies = []; visited = new Set(); trail = [];
   hasKey = gateOpen = won = allDone = timerOn = portalLock = false;
   moves = pearls = elapsed = stars = 0; swimQueue = [];
+  tideRows = 0; tideClock = 0;
   for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
     const c = grid[y][x];
     if (c === "S") start = {x, y};
@@ -57,7 +60,7 @@ function loadLevel(idx) {
   pearlsTotal = pearlsLeft.size;
   hero = {x: start.x, y: start.y, dir: 1};
   chart(hero.x, hero.y);
-  say("Find the golden shell key, then open the clam gate!");
+  say("Find the shell key, open the clam — outswim the tide!");
 }
 function chart(x, y) {           // the map fills as you go: this tile + neighbours
   for (const [dx,dy] of [[0,0],[1,0],[-1,0],[0,1],[0,-1]])
@@ -181,6 +184,35 @@ function moveJellies() {
   }
   stingCheck();
 }
+// The tide: while you swim it floods one more row from the bottom every
+// TIDE_EVERY seconds. Caught in a flooded row when it rises, you are washed
+// to the nearest dry tile and lose 3 seconds — forgiving, never fatal.
+const tideTopRow = () => rows - Math.floor(tideRows);
+function tickTide(dt) {
+  if (!timerOn || won) return;
+  tideClock += dt;
+  const want = Math.min(rows - 2, Math.floor(tideClock / TIDE_EVERY));
+  if (want <= Math.floor(tideRows)) { tideRows = Math.max(tideRows, tideClock / TIDE_EVERY); return; }
+  tideRows = want;
+  blip(240, .4, "sine", .1); setTimeout(() => blip(180, .45, "sine", .09), 140);
+  if (hero.y >= tideTopRow()) {
+    elapsed += 3; swimQueue = [];
+    const dry = nearestDry();
+    if (dry) { hero.x = dry.x; hero.y = dry.y; chart(hero.x, hero.y); }
+    say("🌊 The tide caught you! +3s — washed up to dry sand.");
+  } else say("🌊 The tide is coming in — " + tideRows + " rows flooded!");
+}
+function nearestDry() {   // BFS to the closest passable tile above the flood
+  const prev = new Set([key2(hero.x, hero.y)]), q = [{x: hero.x, y: hero.y}];
+  while (q.length) { const cur = q.shift();
+    if (cur.y < tideTopRow() && cell(cur.x, cur.y) !== "E" && cell(cur.x, cur.y) !== "G") return cur;
+    for (const [dx,dy] of [[0,-1],[1,0],[-1,0],[0,1]]) {
+      const nx = cur.x+dx, ny = cur.y+dy, k = key2(nx, ny);
+      if (!prev.has(k) && cell(nx, ny) !== "#" && cell(nx, ny) !== "E") {
+        prev.add(k); q.push({x: nx, y: ny}); } } }
+  return null;
+}
+const tidePct = () => Math.round(100 * Math.min(1, tideRows / Math.max(1, rows - 2)));
 
 // ---------- drawing helpers ----------
 function rr(x,y,w,h,r) { ctx.beginPath(); ctx.roundRect(x,y,w,h,r); }
@@ -193,31 +225,40 @@ function text(str,x,y,size,color,align,weight) {
 const cx = x => BX + (x + .5) * cw, cy = y => BY + (y + .5) * ch;
 
 function drawSand() {
+  // flat pale sand — corridors must read instantly, even at thumbnail size.
+  // No dots, stars, shells or bubbles on floor tiles; just a whisper of checker.
   const g = ctx.createLinearGradient(0,BY,0,BY+BH);
-  g.addColorStop(0,"#ffdf8e"); g.addColorStop(.55,"#ffc95e"); g.addColorStop(1,"#f0a94e");
+  g.addColorStop(0,"#fff6dc"); g.addColorStop(1,"#ffe9bb");
   ctx.fillStyle = g; rr(BX-6,BY-6,BW+12,BH+12,18); ctx.fill();
   for (let y=0;y<rows;y++) for (let x=0;x<cols;x++) {
-    if (cell(x,y) === "#") continue;
-    if ((x+y)%2===0) { ctx.fillStyle="rgba(255,255,255,.16)";
-      ctx.fillRect(BX+x*cw,BY+y*ch,cw,ch); }
-    if (hash(x,y,13) > .72) { ctx.fillStyle="rgba(25,181,201,.20)";   // shallow lagoon patch
-      ctx.beginPath(); ctx.ellipse(cx(x),cy(y),cw*.46,ch*.36,hash(x,y,14),0,7); ctx.fill(); }
-    // caustic light squiggles + speckles, fixed per tile
-    ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    const ox = BX+x*cw+cw*(.2+hash(x,y,1)*.5), oy = BY+y*ch+ch*(.25+hash(x,y,2)*.5);
-    ctx.arc(ox,oy,cw*.16,hash(x,y,3)*3,hash(x,y,3)*3+2.1); ctx.stroke();
-    circ(BX+x*cw+cw*hash(x,y,4), BY+y*ch+ch*hash(x,y,5), 1.7, "rgba(180,120,40,.35)");
-    if (hash(x,y,6) > .74 && cell(x,y) === ".") drawShell(cx(x), cy(y)+ch*.22, cw*.17, hash(x,y,8));
-    if (hash(x,y,9) > .82 && cell(x,y) === ".") drawStar(cx(x)-cw*.24, cy(y)-ch*.24, cw*.16, "#ff8c42");
-    if (hash(x,y,15) > .78 && cell(x,y) === ".") {   // sea-grass tuft
-      ctx.strokeStyle="#159e6e"; ctx.lineWidth=3; ctx.lineCap="round";
-      for (let i=-1;i<=1;i++){ ctx.beginPath();
-        ctx.moveTo(cx(x)+i*7, cy(y)+ch*.34);
-        ctx.quadraticCurveTo(cx(x)+i*9, cy(y), cx(x)+i*12, cy(y)-ch*.3); ctx.stroke(); } }
-    if (hash(x,y,16) > .84 && cell(x,y) === ".")
-      circ(cx(x)+cw*.26, cy(y)+ch*.26, cw*.11, CORALS[Math.floor(hash(x,y,17)*CORALS.length)]);
+    if (cell(x,y) === "#" || (x+y)%2===0) continue;
+    ctx.fillStyle = "rgba(214,164,72,.07)";
+    ctx.fillRect(BX+x*cw,BY+y*ch,cw,ch);
   }
+}
+function drawTide() {
+  if (tideRows <= 0.02) return;
+  const top = BY + BH - tideRows * ch;
+  const g = ctx.createLinearGradient(0,top,0,BY+BH);
+  g.addColorStop(0,"rgba(23,116,214,.52)"); g.addColorStop(1,"rgba(6,62,150,.78)");
+  ctx.save(); rr(BX,BY,BW,BH,14); ctx.clip();
+  ctx.fillStyle = g; ctx.fillRect(BX,top,BW,BY+BH-top);
+  // foam edge riding the waterline
+  ctx.strokeStyle = "rgba(255,255,255,.95)"; ctx.lineWidth = 4; ctx.lineCap = "round";
+  ctx.beginPath();
+  for (let x=BX; x<=BX+BW; x+=14) {
+    const y = top + Math.sin(x/46 + animT*2.2) * 3.2;
+    x===BX ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  }
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(190,235,255,.55)"; ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  for (let x=BX; x<=BX+BW; x+=14) {
+    const y = top + 13 + Math.sin(x/52 - animT*1.8) * 3;
+    x===BX ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 function drawShell(x,y,r,h) {
   ctx.save(); ctx.translate(x,y); ctx.rotate(h*2-1);
@@ -236,27 +277,25 @@ function drawStar(x,y,r,color) {
     ctx[i?"lineTo":"moveTo"](Math.cos(a)*rad,Math.sin(a)*rad); }
   ctx.closePath(); ctx.fill(); circ(0,0,r*.18,"rgba(255,255,255,.7)"); ctx.restore();
 }
-const CORALS = ["#ff5d8f","#ff7b54","#b565d8","#ff4d6d","#f4845f","#9d6bff","#ff8fab"];
+const CORALS = ["#ff5d8f","#ff7b54","#ff4d6d","#f4845f","#ff8fab"];
 function drawCoral(x,y) {
+  // solid deep-indigo block, clean rounded corners, ONE small coral accent
+  // on some walls only — dark-on-cream so the maze reads at a glance.
   const px=BX+x*cw, py=BY+y*ch, h=hash(x,y,11);
-  ctx.fillStyle = h>.5 ? "#8a5a8e" : "#96648a";
-  rr(px+1,py+1,cw-2,ch-2,9); ctx.fill();
-  ctx.fillStyle="rgba(0,0,0,.18)"; rr(px+1,py+ch*.62,cw-2,ch*.36,9); ctx.fill();
-  // clustered coral blobs with highlights — dense, varied, never a flat block
-  for (let i=0;i<8;i++) {
-    const bx=px+cw*(.12+hash(x,y,20+i)*.76), by=py+ch*(.16+hash(x,y,30+i)*.68);
-    const br=cw*(.18+hash(x,y,40+i)*.17);
-    circ(bx,by,br,CORALS[Math.floor(hash(x,y,50+i)*CORALS.length)]);
-    circ(bx-br*.32,by-br*.36,br*.36,"rgba(255,255,255,.55)");
-    circ(bx+br*.25,by+br*.2,br*.2,"rgba(0,0,0,.16)");
+  ctx.fillStyle = h>.5 ? "#2e2a72" : "#35307e";
+  rr(px+1.5,py+1.5,cw-3,ch-3,10); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,.14)";
+  rr(px+5,py+4,cw-10,ch*.26,7); ctx.fill();
+  ctx.fillStyle = "rgba(0,0,0,.22)";
+  rr(px+5,py+ch*.74,cw-10,ch*.2,7); ctx.fill();
+  if (h*2 > .8) {   // a single coral cluster perched on top, never covering the tile
+    const bx=px+cw*(.3+hash(x,y,21)*.4), by=py+ch*.3;
+    const c1=CORALS[Math.floor(hash(x,y,22)*CORALS.length)];
+    circ(bx,by,cw*.17,c1);
+    circ(bx+cw*.16,by+ch*.09,cw*.12,CORALS[Math.floor(hash(x,y,23)*CORALS.length)]);
+    circ(bx-cw*.15,by+ch*.1,cw*.1,c1);
+    circ(bx-cw*.05,by-ch*.07,cw*.05,"rgba(255,255,255,.65)");
   }
-  if (h > .55) { // seaweed blades
-    ctx.strokeStyle="#1d9e75"; ctx.lineWidth=3.4; ctx.lineCap="round";
-    for (let i=0;i<3;i++){ const sx=px+cw*(.25+i*.25), sway=Math.sin(animT*2+x+i)*3;
-      ctx.beginPath(); ctx.moveTo(sx,py+ch-3);
-      ctx.quadraticCurveTo(sx+sway,py+ch*.55,sx-sway,py+ch*.16); ctx.stroke(); }
-  }
-  if (h < .22) drawStar(px+cw*.72, py+ch*.3, cw*.17, "#ffb703");
 }
 function drawCurrent(x,y,c) {
   const px=BX+x*cw, py=BY+y*ch;
@@ -279,18 +318,18 @@ function drawWhirlpool(x,y) {
 }
 function drawPearl(x,y) {
   const px=cx(x), py=cy(y)+Math.sin(animT*3+x*2+y)*2;
-  circ(px,py,cw*.36,"rgba(255,210,80,.45)");
-  drawShell(px,py+cw*.18,cw*.32,.7);
-  const g=ctx.createRadialGradient(px-4,py-6,2,px,py,cw*.26);
+  circ(px,py,cw*.4,"rgba(255,190,40,.28)");
+  drawShell(px,py+cw*.2,cw*.36,.7);
+  const g=ctx.createRadialGradient(px-4,py-6,2,px,py,cw*.3);
   g.addColorStop(0,"#ffffff"); g.addColorStop(.55,"#ffd6ec"); g.addColorStop(1,"#ef8fc0");
-  circ(px,py-3,cw*.25,g);
-  ctx.strokeStyle="#e8a100"; ctx.lineWidth=2.4;
-  ctx.beginPath(); ctx.arc(px,py-3,cw*.25,0,7); ctx.stroke();
+  circ(px,py-3,cw*.29,g);
+  ctx.strokeStyle="#d98e00"; ctx.lineWidth=3;
+  ctx.beginPath(); ctx.arc(px,py-3,cw*.29,0,7); ctx.stroke();
   circ(px-cw*.08,py-cw*.14,3.4,"#ffffff");
 }
 function drawKey(x,y) {
   const px=cx(x), py=cy(y)+Math.sin(animT*3.4)*2.5;
-  circ(px,py,cw*.56,"rgba(255,200,40,.48)");
+  circ(px,py,cw*.52,"rgba(255,200,40,.3)");
   ctx.save(); ctx.translate(px,py); ctx.rotate(-.5); ctx.scale(1.35,1.35);
   ctx.strokeStyle="#d98e00"; ctx.lineWidth=6.5; ctx.lineCap="round";
   ctx.beginPath(); ctx.moveTo(-cw*.05,0); ctx.lineTo(cw*.36,0); ctx.stroke();
@@ -299,10 +338,9 @@ function drawKey(x,y) {
   ctx.strokeStyle="#d98e00"; ctx.lineWidth=6;
   ctx.beginPath(); ctx.moveTo(cw*.23,0); ctx.lineTo(cw*.23,cw*.19);
   ctx.moveTo(cw*.36,0); ctx.lineTo(cw*.36,cw*.22); ctx.stroke();
-  circ(-cw*.21,0,cw*.23,"#ffd23f"); circ(-cw*.21,0,cw*.13,"#ffdf8e");
-  ctx.strokeStyle="#d98e00"; ctx.lineWidth=3;
-  ctx.beginPath(); ctx.arc(-cw*.21,0,cw*.23,0,7); ctx.stroke();
-  drawShell(-cw*.21,-cw*.3,cw*.15,.3);
+  circ(-cw*.21,0,cw*.24,"#ffd23f"); circ(-cw*.21,0,cw*.13,"#fff6dc");
+  ctx.strokeStyle="#b96f00"; ctx.lineWidth=3.4;
+  ctx.beginPath(); ctx.arc(-cw*.21,0,cw*.24,0,7); ctx.stroke();
   ctx.restore();
   pill(px, py+ch*.44, "KEY", "#e8a100", 13);
 }
@@ -315,15 +353,15 @@ function pill(x,y,label,bg,size) {
 }
 function drawGate(x,y) {
   const px=cx(x), py=cy(y);
-  circ(px,py,cw*.5,gateOpen?"rgba(60,220,140,.4)":"rgba(255,120,170,.35)");
+  circ(px,py,cw*.5,gateOpen?"rgba(60,220,140,.3)":"rgba(255,120,170,.26)");
   // giant clam: two ridged shells, pearl heart, bars while locked
   ctx.save(); ctx.translate(px,py);
   const open = gateOpen ? .55 : .1;
   for (const s of [-1,1]) {
     ctx.save(); ctx.rotate(s*open); ctx.scale(1,s);
-    ctx.fillStyle = s<0 ? "#ff8fab" : "#fb6f92";
-    ctx.beginPath(); ctx.moveTo(-cw*.46,0);
-    ctx.quadraticCurveTo(0,-ch*.52,cw*.46,0); ctx.quadraticCurveTo(0,ch*.14,-cw*.46,0);
+    ctx.fillStyle = s<0 ? "#ff5d8f" : "#e83e6b";
+    ctx.beginPath(); ctx.moveTo(-cw*.5,0);
+    ctx.quadraticCurveTo(0,-ch*.58,cw*.5,0); ctx.quadraticCurveTo(0,ch*.16,-cw*.5,0);
     ctx.fill();
     ctx.strokeStyle="rgba(160,30,80,.55)"; ctx.lineWidth=2;
     for (let i=-2;i<=2;i++){ ctx.beginPath(); ctx.moveTo(i*cw*.16,0);
@@ -359,7 +397,7 @@ function drawExit() {
 }
 function drawJelly(j) {
   const px=cx(j.x), py=cy(j.y)+Math.sin(animT*3+j.home.x)*3;
-  circ(px,py,cw*.42,"rgba(255,110,199,.3)");
+  circ(px,py,cw*.44,"rgba(255,110,199,.22)");
   ctx.strokeStyle="#ff6ec7"; ctx.lineWidth=3.4; ctx.lineCap="round";
   for (let i=-2;i<=2;i++){ ctx.beginPath(); ctx.moveTo(px+i*cw*.13,py+ch*.08);
     ctx.quadraticCurveTo(px+i*cw*.13+Math.sin(animT*5+i)*5,py+ch*.3,
@@ -373,15 +411,14 @@ function drawJelly(j) {
   ctx.arc(px,py+ch*.05,5,0.2,Math.PI-0.2); ctx.stroke();
 }
 function drawFish() {
-  // golden pearl trail behind the hero
+  // simple golden-dot trail behind the hero
   trail.forEach((t,i) => {
-    const a = .18 + .6*(i+1)/Math.max(1,trail.length);
-    circ(cx(t.x), cy(t.y)+ch*.2, 4.5+6.5*(i+1)/trail.length, "rgba(255,170,0,"+a+")");
-    circ(cx(t.x)-2, cy(t.y)+ch*.2-2, 2+2.4*(i+1)/trail.length, "rgba(255,255,255,"+a+")");
+    const a = .15 + .55*(i+1)/Math.max(1,trail.length);
+    circ(cx(t.x), cy(t.y)+ch*.22, 3.5+5*(i+1)/trail.length, "rgba(240,160,0,"+a+")");
   });
   const px=cx(hero.x), py=cy(hero.y)+Math.sin(animT*4)*2.4, d=hero.dir;
-  circ(px,py,cw*.52,"rgba(255,170,40,.32)");
-  ctx.save(); ctx.translate(px,py); ctx.scale(d*1.3,1.3);
+  circ(px,py,cw*.56,"rgba(255,170,40,.22)");
+  ctx.save(); ctx.translate(px,py); ctx.scale(d*1.48,1.48);
   const wag=Math.sin(animT*9)*.22;
   ctx.fillStyle="#f76707";                       // tail
   ctx.save(); ctx.translate(-cw*.34,0); ctx.rotate(wag);
@@ -406,21 +443,14 @@ function drawFish() {
   ctx.beginPath(); ctx.arc(cw*.4,ch*.06,5,.3,2.2); ctx.stroke();  // smile
   circ(cw*.2,ch*.1,5,"rgba(255,120,120,.65)");    // cheek
   ctx.restore();
-  for (let i=0;i<3;i++){                          // bubbles
-    const bx=px+d*cw*.5+Math.sin(animT*3+i*2)*4, by=py-ch*(.25+i*.24)-((animT*22+i*17)%26);
-    ctx.strokeStyle="rgba(255,255,255,.8)"; ctx.lineWidth=1.6;
-    ctx.beginPath(); ctx.arc(bx,by,3+i*1.6,0,7); ctx.stroke(); }
 }
 function drawBoard() {
-  // water frame + light rays behind the sand
+  // calm deep-water frame; the board itself stays clean and high-contrast
   const g=ctx.createLinearGradient(0,0,0,H);
-  g.addColorStop(0,"#1293c9"); g.addColorStop(.6,"#0b6ea8"); g.addColorStop(1,"#074e7d");
+  g.addColorStop(0,"#0d6ea8"); g.addColorStop(1,"#074e7d");
   ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
-  ctx.fillStyle="rgba(255,255,255,.10)";
-  for (let i=0;i<5;i++){ const x0=60+i*250+Math.sin(animT*.6+i)*14;
-    ctx.beginPath(); ctx.moveTo(x0,0); ctx.lineTo(x0+70,0);
-    ctx.lineTo(x0+190,H); ctx.lineTo(x0+60,H); ctx.closePath(); ctx.fill(); }
   drawSand();
+  drawTide();   // flood under walls/icons, so nothing important is ever hidden
   for (let y=0;y<rows;y++) for (let x=0;x<cols;x++) {
     const c=cell(x,y);
     if (c==="#") drawCoral(x,y);
@@ -433,15 +463,12 @@ function drawBoard() {
   if (gatePos) drawGate(gatePos.x, gatePos.y);
   for (const j of jellies) drawJelly(j);
   drawFish();
+  if (tideRows >= 0.8) pill(BX+66, BY+BH-tideRows*ch+24, "🌊 TIDE ▲", "#0b5fc0", 14);
   drawExit();
-  // objective ribbon over the top coral border
-  ctx.fillStyle="rgba(4,47,74,.88)"; rr(BX+10,BY+8,470,34,17); ctx.fill();
+  // objective ribbon over the top wall border
+  ctx.fillStyle="rgba(4,47,74,.92)"; rr(BX+10,BY+8,528,34,17); ctx.fill();
   ctx.strokeStyle="rgba(255,255,255,.5)"; ctx.lineWidth=1.6; ctx.stroke();
-  text("🗝 Find the shell key  →  open the clam  →  EXIT", BX+28, BY+26, 17, "#e8fbff");
-  // drifting bubbles over everything, sparse
-  for (let i=0;i<16;i++){ const bx=(hash(i,3,1)*BW+BX), by=BY+BH-((animT*26+i*97)%BH);
-    ctx.strokeStyle="rgba(255,255,255,.4)"; ctx.lineWidth=1.4;
-    ctx.beginPath(); ctx.arc(bx,by,2.5+hash(i,4,2)*4,0,7); ctx.stroke(); }
+  text("🗝 Shell key  →  clam gate  →  EXIT before the tide 🌊", BX+28, BY+26, 17, "#e8fbff");
 }
 function card(x,y,w,h,label,value,sub,color) {
   ctx.fillStyle="rgba(255,255,255,.10)"; rr(x,y,w,h,12); ctx.fill();
@@ -458,7 +485,7 @@ function drawPanel() {
   ctx.strokeStyle="rgba(255,255,255,.35)"; ctx.lineWidth=2; ctx.stroke();
   const ix=PX+18, iw=PW-36;
   text("PEARL REEF", ix, 50, 36, "#ffffff", "left", 900);
-  text("escape the coral maze", ix+2, 76, 16, "#ffd23f", "left", 800);
+  text("outswim the tide 🌊", ix+2, 76, 17, "#ffd23f", "left", 800);
   drawStar(PX+PW-44, 48, 22, "#ff8c42"); drawPearlMini(PX+PW-92, 50);
   // level pill + clickable level dots
   ctx.fillStyle="#ffd23f"; rr(ix,92,iw,32,16); ctx.fill();
@@ -478,18 +505,31 @@ function drawPanel() {
        hasKey ? "🗝 SHELL KEY HELD — OPEN THE CLAM!" :
        "🗝 SHELL KEY: still hidden in the reef",
        PX+PW/2, 232, 15.5, "#ffffff", "center", 900);
+  // tide gauge: how much of the reef is already under water
+  const flooded = Math.floor(tideRows), dryLeft = Math.max(0, rows - 2 - flooded);
+  text("🌊 TIDE", ix, 266, 15, "#7fe3ff", "left", 900);
+  text(won ? "stopped — you made it!" :
+       flooded + (flooded===1 ? " row flooded · " : " rows flooded · ") + dryLeft + " dry rows left",
+       ix+iw, 266, 14.5, "#e8fbff", "right", 800);
+  ctx.fillStyle="rgba(255,255,255,.14)"; rr(ix,278,iw,20,10); ctx.fill();
+  if (tidePct()>1){ const tg=ctx.createLinearGradient(ix,0,ix+iw,0);
+    tg.addColorStop(0,"#19b5c9"); tg.addColorStop(1,"#0b5fc0");
+    ctx.fillStyle=tg; rr(ix,278,iw*tidePct()/100,20,10); ctx.fill(); }
+  text(tidePct()+"%", PX+PW/2, 289, 13.5, "#ffffff", "center", 900);
   // minimap chart that fills as you go
-  text("🗺 REEF CHART — fills as you swim", ix, 266, 15, "#a5e8ff", "left", 900);
-  const mx=ix, my=278, mw=iw, mh=178, mcw=mw/cols, mch=mh/rows;
+  text("🗺 REEF CHART — fills as you swim", ix, 314, 15, "#a5e8ff", "left", 900);
+  const mx=ix, my=326, mw=iw, mh=128, mcw=mw/cols, mch=mh/rows;
   ctx.fillStyle="#04263d"; rr(mx-4,my-4,mw+8,mh+8,12); ctx.fill();
   ctx.strokeStyle="rgba(255,255,255,.3)"; ctx.lineWidth=1.6; ctx.stroke();
   for (let y=0;y<rows;y++) for (let x=0;x<cols;x++) {
     const seen=visited.has(key2(x,y));
     const nearWall=cell(x,y)==="#" && [[1,0],[-1,0],[0,1],[0,-1]]
       .some(([dx,dy])=>visited.has(key2(x+dx,y+dy)));
-    ctx.fillStyle=seen?"#ffd98a":nearWall?"#ff5d8f":"rgba(255,255,255,.07)";
+    ctx.fillStyle=seen?"#ffd98a":nearWall?"#6a63c8":"rgba(255,255,255,.07)";
     rr(mx+x*mcw+.7,my+y*mch+.7,mcw-1.4,mch-1.4,2.4); ctx.fill();
   }
+  if (tideRows>0.02){ ctx.fillStyle="rgba(23,116,214,.55)";
+    ctx.fillRect(mx,my+mh-tideRows*mch,mw,tideRows*mch); }
   circ(mx+(exit.x+.5)*mcw,my+(exit.y+.5)*mch,6,"#2ee66b");
   text("E",mx+(exit.x+.5)*mcw,my+(exit.y+.5)*mch+1,10,"#06324f","center",900);
   if (keyPos && !hasKey && visited.has(key2(keyPos.x,keyPos.y)))
@@ -506,8 +546,9 @@ function drawPanel() {
   // legend, two filled columns
   const legend=[["🗝","shell key","#ffd23f"],["🐚","clam gate","#ff8fab"],
     ["●","pearl","#ffe9f4"],["🪼","jelly +5s","#ff8fd4"],
-    ["≫","current","#19b5c9"],["🌀","whirlpool","#7fe3ff"]];
-  legend.forEach((it,i)=>{ const lx=ix+(i%2)*(iw/2), ly=512+Math.floor(i/2)*27;
+    ["≫","current","#19b5c9"],["🌀","whirlpool","#7fe3ff"],
+    ["🌊","tide rises ▲","#7fe3ff"],["➜","EXIT","#2ee66b"]];
+  legend.forEach((it,i)=>{ const lx=ix+(i%2)*(iw/2), ly=508+Math.floor(i/2)*24;
     circ(lx+13,ly,11,"rgba(255,255,255,.13)");
     text(it[0],lx+13,ly+1,14,it[2],"center",900);
     text(it[1],lx+30,ly,15,"#e8fbff","left",800); });
@@ -567,25 +608,27 @@ function setupShot(name) {
   if (name === "cover") {
     loadLevel(0); hero={x:9,y:5,dir:1};
     trail=bfsPath(start,hero,true); chartRegion(35);
-    elapsed=23; moves=18; pearls=2;
+    elapsed=23; moves=18; pearls=2; tideRows=1.7; tideClock=tideRows*TIDE_EVERY;
     pearlsLeft.delete("12,1"); pearlsLeft.delete("1,4");
-    say("Pearl collected!  2 / 4 — the shell key glints ahead…");
+    say("🌊 The tide is coming in — grab the shell key, fast!");
   } else if (name === "play") {
-    loadLevel(3); hero={x:6,y:11,dir:1};
+    loadLevel(3); hero={x:6,y:7,dir:1};
     trail=bfsPath(start,hero,true); chartRegion(55);
-    elapsed=67; moves=42; pearls=2; pearlsLeft.delete("13,1"); pearlsLeft.delete("1,4");
+    elapsed=67; moves=42; pearls=2; tideRows=3.4; tideClock=tideRows*TIDE_EVERY;
+    pearlsLeft.delete("13,1"); pearlsLeft.delete("1,4");
     jellies.forEach(j=>{ j.x-=3; });
-    say("Ride the current ≫ — mind the jellyfish!");
+    say("🌊 3 rows flooded — swim up, mind the jellyfish!");
   } else if (name === "portal") {
     loadLevel(4); hero={x:7,y:11,dir:1}; hasKey=true; gateOpen=true;
     trail=bfsPath(start,hero,true); chartRegion(62);
-    elapsed=84; moves=57; pearls=2; pearlsLeft.delete("16,1"); pearlsLeft.delete("7,11");
+    elapsed=84; moves=57; pearls=2; tideRows=1.8; tideClock=tideRows*TIDE_EVERY;
+    pearlsLeft.delete("16,1"); pearlsLeft.delete("7,11");
     jellies.forEach(j=>{ j.x-=2; });
     say("Whirlpool spun you here — clam gate OPEN, EXIT ahead!");
   } else if (name === "win") {
     loadLevel(1); hero={x:13,y:11,dir:1}; hasKey=true; gateOpen=true;
     trail=bfsPath(start,hero,true); chartRegion(70);
-    elapsed=48; moves=39; pearls=3;
+    elapsed=48; moves=39; pearls=3; tideRows=0.9; tideClock=tideRows*TIDE_EVERY;
     pearlsLeft.delete("12,1"); pearlsLeft.delete("7,9"); pearlsLeft.delete("4,11");
     won=true; stars=3; message="";
   } else loadLevel(0);
@@ -619,6 +662,7 @@ else {
   const frame = now => {
     const dt=Math.min(.05,(now-lastTick)/1000||0); lastTick=now; animT+=dt;
     if (timerOn && !won) elapsed+=dt;
+    tickTide(dt);
     if (swimQueue.length && now>=swimAt) {
       const nxt=swimQueue.shift();
       if (!step(nxt.x-hero.x, nxt.y-hero.y)) swimQueue=[];
